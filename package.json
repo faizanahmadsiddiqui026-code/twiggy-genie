@@ -1,0 +1,48 @@
+{
+  "name": "twiggy-genie",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "prisma generate && next build",
+    "start": "next start",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test --test-concurrency=1 tests/auth.test.ts tests/commerce.test.ts tests/orders.test.ts tests/order-simulator.test.ts tests/mcp.test.ts",
+    "postinstall": "prisma generate",
+    "db:validate": "prisma validate",
+    "db:generate": "prisma generate",
+    "db:seed": "prisma db seed",
+    "db:verify": "tsx scripts/verify-db-data.ts",
+    "db:test": "tsx scripts/test-db.ts",
+    "orders:simulate": "tsx scripts/simulate-orders.ts",
+    "verify:dataset": "tsx scripts/verify-dataset.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@neon/config": "^1.19.0",
+    "@neon/env": "^2.1.32",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "bcryptjs": "^3.0.3",
+    "dotenv": "^18.0.10",
+    "next": "16.5.3",
+    "pg": "^8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^20",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.3",
+    "prisma": "^7.10.1",
+    "tailwindcss": "4.3.3",
+    "tsx": "^4.19.0",
+    "typescript": "^5"
+  }
+}
