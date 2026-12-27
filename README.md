@@ -222,3 +222,7 @@ The `dataset/` directory preserves competition IDs `R001`–`R120` and `D0001`�
 - `restaurants.json` / `restaurants.csv`: **120 restaurants** across **6 cities** (Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune).
 - `dishes.json` / `dishes.csv`: **3,000 dishes** (25 per restaurant) with dietary tags, `jain_friendly`, `spice_level` (`0`–`5`), allergens, price, prep minutes, and ratings.
 - `intents.json`: **40 evaluation scenarios** covering preferences, allergies, clarify handling, prompt injection, and high-value guardrails.
+
+## Deployment
+
+Deployed using Vercel.
