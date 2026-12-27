@@ -65,8 +65,9 @@ This project uses [Neon](https://neon.com) Serverless PostgreSQL with Prisma ORM
    | --- | --- |
    | `DATABASE_URL` | Pooled Neon PostgreSQL connection string used by the Next.js app runtime (`@prisma/adapter-pg`). |
    | `DIRECT_URL` | Direct (non-pooled) Neon PostgreSQL connection string used by Prisma CLI migrations (`prisma.config.ts`). |
-   | `GEMINI_API_KEY` | Google Gemini API key (used in upcoming AI assistant phases). |
-   | `AUTH_SECRET` | Secret for authentication/session signing (used in upcoming auth phases). |
+   | `GROQ_API_KEY` | Groq API key for the OpenAI-compatible AI endpoint (`https://api.groq.com/openai/v1`). |
+   | `GROQ_MODEL` | Groq free-tier tool-calling model ID (default `openai/gpt-oss-20b`). |
+   | `AUTH_SECRET` | Secret for authentication/session signing and confirmation encryption. |
    | `APP_URL` | Base URL of the web application (`http://localhost:3000` locally). |
    | `MCP_SERVER_URL` | Remote MCP server endpoint URL (used in upcoming MCP phases). |
 
@@ -409,4 +410,74 @@ The `dataset/` directory contains the competition dataset (IDs `R001`–`R120` a
 - Added prompt injection quoting (`[UNTRUSTED_DATA: ...]`) and structured MCP error codes.
 - Added automated Phase 8 MCP tests in `tests/mcp.test.ts`.
 
-*The Genie AI ordering assistant is intentionally deferred to the final phase.*
+**Phase 9 — Genie AI Web Agent (Complete)**
+
+- Installed Vercel AI SDK (`ai@7.1.20`) and `@ai-sdk/react@4.0.216`.
+- Applied non-destructive Prisma migration `20261225170000_phase9_genie_chat_and_pending_checkout` adding `ChatMessage.parts`, `ChatMessage.metadata`, and `GeniePendingCheckout` with AES-256-GCM authenticated encryption for confirmation tokens at rest.
+- Implemented server-side MCP bridge & agent services (`src/services/genie/genie-mcp.service.ts`, `genie-agent.service.ts`, `genie-confirmation.service.ts`, `genie-conversation.service.ts`, `genie-prompt.service.ts`, `genie-safety.service.ts`).
+- Implemented `/api/genie/chat`, `/api/genie/conversations`, `/api/genie/conversations/[id]`, `/api/genie/cart`, and `/api/genie/confirm` with CSRF, browser-session ownership, and multi-stage confirmation gating.
+- Built the responsive `/genie` conversational food ordering UI (`src/components/genie/*`) with visible MCP tool traces, restaurant/dish cards, live `view_cart` sidebar, two-stage order confirmation + ₹2,000 high-value safeguard, and embedded SSE live order tracking.
+- Added automated Phase 9 integration tests in `tests/genie.test.ts`.
+
+**Phase 10 — Groq AI Integration (Complete)**
+
+- Migrated AI provider from Google Gemini (`@ai-sdk/google`, removed) to Groq's OpenAI-compatible API (`@ai-sdk/openai-compatible@3.0.112`, base URL `https://api.groq.com/openai/v1`).
+- Configured `GROQ_API_KEY` and `GROQ_MODEL` (default `openai/gpt-oss-20b`, verified available on Groq's free tier with tool/function calling, 131K context window, ~10–30 RPM / 100–1,000 RPD / 8,000 TPM / 200,000 TPD limits).
+- Added dedicated error handling and key redaction for missing API keys, invalid keys (`401`/`403`), free-tier rate limits (`429`), unavailable models (`404`), request timeouts (45s `AbortSignal.timeout`), and network errors.
+- Preserved all eight Phase 8 MCP tools, dietary/allergen guardrails, prompt injection defenses, and two-stage checkout confirmations.
+
+**Phase 11 — Competition Evaluation Framework (Complete)**
+
+- Added stream token usage capture (`includeUsage: true` + `totalUsage` persisted to `ChatMessage.metadata`) in `src/services/genie/genie-agent.service.ts`.
+- Built isolated end-to-end evaluation harness in `src/eval/types.ts`, `src/eval/scenarios.ts`, `src/eval/runner.ts`, and `scripts/run-eval.ts`.
+- Evaluates dataset scenarios from `dataset/intents.json` plus 10 explicit adversarial tests (peanut allergy, Jain diet conflict, closed restaurant, budget exceeded & >₹2,000 safeguard, invalid/expired/reused confirmation IDs, cart modified after preview, prompt injection, and cross-user isolation).
+- Outputs `evaluation-results.json` and a terminal summary measuring success rate, tool calls, latency, token usage, API cost, and failure explanations, while cleaning up all temporary evaluation users, carts, confirmations, and orders.
+- Added `npm run eval:run`, `npm run eval:full`, and `npm run eval:adversarial`, plus automated evaluation suite tests in `tests/eval.test.ts`.
+
+---
+
+## Competition Evaluation Runner (Phase 11)
+
+Run the end-to-end evaluation against live Groq (`openai/gpt-oss-20b`), remote MCP (`/mcp`), and Neon PostgreSQL:
+
+```bash
+# Default: 16 dataset intents + 10 adversarial scenarios (26 scenarios total)
+npm run eval:run
+
+# Full dataset: all 40 intents + 10 adversarial scenarios (50 scenarios total)
+npm run eval:full
+
+# Adversarial safety & security suite only (10 scenarios)
+npm run eval:adversarial
+```
+
+- Output JSON report: `evaluation-results.json`
+- Automatically deletes all temporary `eval_*@example.com` users and cascading carts, orders, confirmations, tokens, and chats on completion while preserving `R001`–`R120` and `D0001`–`D3000`.
+
+---
+
+## Genie AI Web Agent (Phases 9–10)
+
+### Architecture
+
+- **AI Provider & SDK:** Vercel AI SDK (`ai` + `@ai-sdk/react`) paired with `@ai-sdk/openai-compatible` (`createOpenAICompatible({ name: "groq", baseURL: "https://api.groq.com/openai/v1", apiKey })`) using server-side `GROQ_API_KEY` and configurable `GROQ_MODEL` (default `openai/gpt-oss-20b`). Missing `GROQ_API_KEY` returns HTTP `503 AI_NOT_CONFIGURED` cleanly without leaking secrets.
+- **Groq Model Selection & Free Tier:** `openai/gpt-oss-20b` is available on Groq's self-serve free tier (unlike classic Meta Llama models such as `llama-3.3-70b-versatile` which transitioned off standard self-serve free tiers), supports custom JSON schema tool/function calling and streaming, and offers a 131,072-token context window. Free-tier rate limits (8,000 TPM / 10–30 RPM) are surfaced cleanly via HTTP `429 AI_RATE_LIMITED` messages when exceeded.
+- **Remote MCP Integration:** `connectGenieMcpSession()` authenticates the browser user session, mints a short-lived (5-minute) `tg_tok_...` credential in `ApiToken`, connects to `/mcp` via `@modelcontextprotocol/sdk`'s `Client` + `StreamableHTTPClientTransport`, discovers and validates the exact 8 tools via `tools/list`, and revokes the ephemeral token + closes transport cleanly on stream end.
+- **Multi-Turn Persistence & Malformed History Resilience:** Conversations and tool-call/result UI parts are stored in `ChatSession` and `ChatMessage` (`parts` JSON column with sensitive token redaction) and validated before reconstructing chat history.
+- **Visible Tool-Call Trace:** Every MCP tool execution renders live (`Running`, `Completed`, `Failed`) in `ToolCallTrace` directly from actual AI SDK `tool-*` stream parts, never fabricated by model prose.
+- **Cart Synchronization:** `GET /api/genie/cart` calls MCP `view_cart` directly and refreshes automatically after chat turns and UI cart updates. Any cart mutation atomically invalidates active `OrderConfirmation` and `GeniePendingCheckout` records.
+- **Two-Stage Order Confirmation Security:**
+  - `preview_order` persists an encrypted `GeniePendingCheckout` record (`AES-256-GCM` key derived from `AUTH_SECRET` via HKDF) and redacts the raw `confirmationId` before returning tool output to the LLM.
+  - `place_order` cannot execute automatically, in the same turn as `preview_order`, or on hesitant/vague phrases (`"maybe"`, `"not yet"`). It requires explicit affirmative user confirmation (`"yes, place the order"` or the `Confirm order` button) and server-side ownership/expiry validation.
+  - Orders above ₹2,000 enter `HIGH_VALUE_ACK_REQUIRED`, invoke `acknowledgeHighValueOrder` on explicit user acknowledgement, and require a separate final confirmation before `place_order` can execute.
+- **Live Order Tracking in Chat:** `place_order` and `track_order` render `GenieOrderTrackerCard`, subscribing to `GET /api/orders/[id]/events` (SSE) with exponential backoff and polling fallback.
+
+### Known Limitations
+
+- Vercel serverless functions have execution duration limits on long SSE/streaming responses; clients automatically fall back to polling if an SSE stream closes.
+- Groq's free tier enforces organization-level rate limits (`~8,000 TPM`, `10–30 RPM`, `100–1,000 RPD` for `openai/gpt-oss-20b`), so long multi-tool turns can hit HTTP `429` under heavy concurrent traffic.
+- When `GROQ_API_KEY` is absent in local `.env.local`, automated tests verify the full `streamText` + `createUIMessageStream` + `/mcp` + PostgreSQL pipeline via `ai/test`'s `MockLanguageModelV4` and reject live `/api/genie/chat` requests cleanly with HTTP `503`.
+
+### AI Usage Log
+
+- Phases 9–10 were implemented using Antigravity (AI coding assistant) following Groq documentation research, TypeScript/ESLint verification, and automated database/MCP integration testing (`tests/genie.test.ts`).

@@ -27,12 +27,12 @@ export function registerGetMenuTool(
         const result = await getRestaurantMenu(
           args.restaurantId,
           {
-            maxPrice: args.maxPrice,
-            spiceLevel: args.spiceLevel,
-            jainFriendly: args.jainFriendly,
+            maxPrice: args.maxPrice ?? undefined,
+            spiceLevel: args.spiceLevel ?? undefined,
+            jainFriendly: args.jainFriendly ?? undefined,
             sortBy: "rating",
             page: 1,
-            limit: 50,
+            limit: 15,
           },
           context.user,
         );

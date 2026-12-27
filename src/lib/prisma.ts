@@ -15,7 +15,13 @@ function createPrismaClient(): PrismaClient {
     );
   }
 
-  const adapter = new PrismaPg({ connectionString });
+  const adapter = new PrismaPg({
+    connectionString,
+    max: 10,
+    idleTimeoutMillis: 60_000,
+    connectionTimeoutMillis: 45_000,
+    keepAlive: true,
+  });
   return new PrismaClient({ adapter });
 }
 

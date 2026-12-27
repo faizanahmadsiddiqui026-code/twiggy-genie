@@ -4,6 +4,7 @@ import { BrandLogo } from "@/components/BrandLogo";
 const NAV_LINKS = [
   { href: "/#features", label: "Features" },
   { href: "/#platform", label: "Platform" },
+  { href: "/genie", label: "Genie AI" },
   { href: "/orders", label: "Orders" },
   { href: "/profile", label: "Profile" },
 ] as const;

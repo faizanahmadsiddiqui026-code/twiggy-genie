@@ -3,7 +3,8 @@ import { z } from "zod";
 const serverEnvSchema = z.object({
   DATABASE_URL: z.string().min(1).optional(),
   DIRECT_URL: z.string().min(1).optional(),
-  GEMINI_API_KEY: z.string().min(1).optional(),
+  GROQ_API_KEY: z.string().min(1).optional(),
+  GROQ_MODEL: z.string().min(1).default("openai/gpt-oss-20b"),
   AUTH_SECRET: z.string().min(1).optional(),
   APP_URL: z.string().url().default("http://localhost:3000"),
   MCP_SERVER_URL: z.string().url().optional(),
@@ -26,7 +27,8 @@ export function getServerEnv(): ServerEnv {
   return serverEnvSchema.parse({
     DATABASE_URL: process.env.DATABASE_URL || undefined,
     DIRECT_URL: process.env.DIRECT_URL || undefined,
-    GEMINI_API_KEY: process.env.GEMINI_API_KEY || undefined,
+    GROQ_API_KEY: process.env.GROQ_API_KEY || undefined,
+    GROQ_MODEL: process.env.GROQ_MODEL || undefined,
     AUTH_SECRET: process.env.AUTH_SECRET || undefined,
     APP_URL: process.env.APP_URL || undefined,
     MCP_SERVER_URL: process.env.MCP_SERVER_URL || undefined,

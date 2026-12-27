@@ -16,12 +16,12 @@ export const deliveryEtaOutputSchema = z.object({
 
 // 1. search_restaurants
 export const searchRestaurantsInputSchema = z.object({
-  city: z.string().trim().min(1).max(80).optional(),
-  cuisine: z.string().trim().min(1).max(80).optional(),
-  minRating: z.number().min(0).max(5).optional(),
-  maxPriceBand: z.number().int().min(1).max(4).optional(),
-  maxDeliveryMinutes: z.number().int().positive().max(300).optional(),
-  query: z.string().trim().min(1).max(100).optional(),
+  city: z.string().trim().min(1).max(80).nullish(),
+  cuisine: z.string().trim().min(1).max(80).nullish(),
+  minRating: z.number().min(0).max(5).nullish(),
+  maxPriceBand: z.number().int().min(1).max(4).nullish(),
+  maxDeliveryMinutes: z.number().int().positive().max(300).nullish(),
+  query: z.string().trim().min(1).max(100).nullish(),
 });
 
 export const searchRestaurantsOutputSchema = z.object({
@@ -47,9 +47,9 @@ export const searchRestaurantsOutputSchema = z.object({
 // 2. get_menu
 export const getMenuInputSchema = z.object({
   restaurantId: z.string().trim().min(1).max(32),
-  maxPrice: z.number().int().positive().max(100000).optional(),
-  spiceLevel: z.number().int().min(0).max(5).optional(),
-  jainFriendly: z.boolean().optional(),
+  maxPrice: z.number().int().positive().max(100000).nullish(),
+  spiceLevel: z.number().int().min(0).max(5).nullish(),
+  jainFriendly: z.boolean().nullish(),
 });
 
 export const getMenuOutputSchema = z.object({
@@ -117,7 +117,7 @@ const mcpCartOutputShape = {
 // 3. add_to_cart
 export const addToCartInputSchema = z.object({
   dishId: z.string().trim().min(1).max(32),
-  quantity: z.number().int().min(1).max(50).default(1),
+  quantity: z.number().int().min(1).max(50).nullish(),
 });
 
 export const addToCartOutputSchema = z.object(mcpCartOutputShape);
@@ -331,7 +331,7 @@ export function toMcpSuccessResult<T extends Record<string, unknown>>(
     content: [
       {
         type: "text",
-        text: `${summaryText}\n\n${JSON.stringify(structuredContent, null, 2)}`,
+        text: `${summaryText}\n${JSON.stringify(structuredContent)}`,
       },
     ],
     structuredContent,

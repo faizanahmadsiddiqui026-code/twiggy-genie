@@ -64,16 +64,32 @@ export async function invalidateCartConfirmations(
   cartId: string,
   db: Prisma.TransactionClient | typeof prisma = prisma,
 ): Promise<number> {
-  const result = await db.orderConfirmation.updateMany({
-    where: {
-      cartId,
-      consumedAt: null,
-      invalidatedAt: null,
-    },
-    data: {
-      invalidatedAt: new Date(),
-    },
-  });
+  const now = new Date();
+  const [result] = await Promise.all([
+    db.orderConfirmation.updateMany({
+      where: {
+        cartId,
+        consumedAt: null,
+        invalidatedAt: null,
+      },
+      data: {
+        invalidatedAt: now,
+      },
+    }),
+    db.geniePendingCheckout.updateMany({
+      where: {
+        cartId,
+        status: {
+          in: ["PENDING_CONFIRMATION", "HIGH_VALUE_ACK_REQUIRED"],
+        },
+        invalidatedAt: null,
+      },
+      data: {
+        status: "INVALIDATED",
+        invalidatedAt: now,
+      },
+    }),
+  ]);
   return result.count;
 }
 

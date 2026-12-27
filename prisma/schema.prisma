@@ -42,6 +42,15 @@ enum ChatRole {
   tool
 }
 
+enum PendingCheckoutStatus {
+  PENDING_CONFIRMATION
+  HIGH_VALUE_ACK_REQUIRED
+  CONFIRMED
+  CANCELLED
+  INVALIDATED
+  EXPIRED
+}
+
 model User {
   id           String   @id @default(cuid())
   name         String
@@ -57,9 +66,10 @@ model User {
   preference    UserPreference?
   carts         Cart[]
   orders        Order[]
-  confirmations OrderConfirmation[]
-  apiTokens     ApiToken[]
-  chatSessions  ChatSession[]
+  confirmations    OrderConfirmation[]
+  pendingCheckouts GeniePendingCheckout[]
+  apiTokens        ApiToken[]
+  chatSessions     ChatSession[]
 
   @@index([email])
 }
@@ -130,9 +140,10 @@ model Cart {
   updatedAt DateTime   @updatedAt
 
   user          User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  items         CartItem[]
-  orders        Order[]
-  confirmations OrderConfirmation[]
+  items            CartItem[]
+  orders           Order[]
+  confirmations    OrderConfirmation[]
+  pendingCheckouts GeniePendingCheckout[]
 
   @@index([userId, status])
 }
@@ -253,8 +264,9 @@ model ChatSession {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messages ChatMessage[]
+  user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages         ChatMessage[]
+  pendingCheckouts GeniePendingCheckout[]
 
   @@index([userId, updatedAt])
 }
@@ -264,9 +276,38 @@ model ChatMessage {
   sessionId String
   role      ChatRole
   content   String
+  parts     Json?
+  metadata  Json?
   createdAt DateTime @default(now())
 
   session ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([sessionId, createdAt])
+}
+
+model GeniePendingCheckout {
+  id                      String                @id @default(cuid())
+  userId                  String
+  sessionId               String
+  cartId                  String
+  confirmationHash        String
+  encryptedConfirmationId String
+  subtotal                Int
+  deliveryCharge          Int
+  totalAmount             Int
+  requiresHighValueAck    Boolean               @default(false)
+  highValueAcknowledged   Boolean               @default(false)
+  status                  PendingCheckoutStatus @default(PENDING_CONFIRMATION)
+  expiresAt               DateTime
+  confirmedAt             DateTime?
+  invalidatedAt           DateTime?
+  createdAt               DateTime              @default(now())
+  updatedAt               DateTime              @updatedAt
+
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  cart    Cart        @relation(fields: [cartId], references: [id], onDelete: Cascade)
+
+  @@index([userId, sessionId, status])
+  @@index([cartId, status])
 }

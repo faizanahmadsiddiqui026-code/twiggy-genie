@@ -26,7 +26,7 @@ export function registerAddToCartTool(
       try {
         const cart = await addCartItem(context.user, {
           dishId: args.dishId,
-          quantity: args.quantity,
+          quantity: args.quantity ?? 1,
         });
         const payload = formatMcpCart(cart);
 

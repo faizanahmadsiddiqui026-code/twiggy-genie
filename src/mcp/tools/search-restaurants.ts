@@ -25,19 +25,20 @@ export function registerSearchRestaurantsTool(
     async (args) => {
       try {
         const cityUsed = args.city ?? context.city;
+        const maxDeliveryMinutes = args.maxDeliveryMinutes ?? undefined;
         const result = await searchRestaurants(
           {
             city: cityUsed,
-            cuisine: args.cuisine,
-            query: args.query,
-            minRating: args.minRating,
-            maxPriceBand: args.maxPriceBand,
-            maxDeliveryMinutes: args.maxDeliveryMinutes,
+            cuisine: args.cuisine ?? undefined,
+            query: args.query ?? undefined,
+            minRating: args.minRating ?? undefined,
+            maxPriceBand: args.maxPriceBand ?? undefined,
+            maxDeliveryMinutes,
             isOpen: true,
             sortBy:
-              args.maxDeliveryMinutes !== undefined ? "deliveryEta" : "rating",
+              maxDeliveryMinutes !== undefined ? "deliveryEta" : "rating",
             page: 1,
-            limit: 20,
+            limit: 8,
           },
           context.user,
         );
