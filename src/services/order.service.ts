@@ -29,6 +29,10 @@ import {
   HIGH_VALUE_ORDER_THRESHOLD,
   lockConfirmationByRawId,
 } from "@/services/order-confirmation.service";
+import {
+  isOrderReadyForNextTransition,
+  syncOrderLifecycleByTimestamps,
+} from "@/services/order-simulator.service";
 import type { SafeUserWithProfile } from "@/types/auth";
 import type { DeliveryEtaResult, PaginationMeta } from "@/types/commerce";
 import type {
@@ -537,8 +541,29 @@ export async function listUserOrders(
     prisma.order.count({ where }),
   ]);
 
+  const now = new Date();
+  const readyOrderIds = orders
+    .filter((order) =>
+      isOrderReadyForNextTransition(order.status, order.statusChangedAt, now),
+    )
+    .map((order) => order.id);
+
+  let resolvedOrders = orders;
+  if (readyOrderIds.length > 0) {
+    await Promise.all(
+      readyOrderIds.map((id) => syncOrderLifecycleByTimestamps(id, { now })),
+    );
+    resolvedOrders = await prisma.order.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      include: ORDER_INCLUDE,
+      skip,
+      take: limit,
+    });
+  }
+
   return {
-    orders: orders.map((order) =>
+    orders: resolvedOrders.map((order) =>
       formatOrderDto(order, {
         latitude: user.latitude,
         longitude: user.longitude,
@@ -569,7 +594,18 @@ export async function getUserOrderById(
     });
   }
 
-  return formatOrderDto(order, {
+  const now = new Date();
+  let resolvedOrder = order;
+  if (isOrderReadyForNextTransition(order.status, order.statusChangedAt, now)) {
+    await syncOrderLifecycleByTimestamps(order.id, { now });
+    resolvedOrder =
+      (await prisma.order.findUnique({
+        where: { id: order.id },
+        include: ORDER_INCLUDE,
+      })) ?? order;
+  }
+
+  return formatOrderDto(resolvedOrder, {
     latitude: user.latitude,
     longitude: user.longitude,
   });

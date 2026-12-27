@@ -176,9 +176,9 @@ All commerce business logic lives in `src/services/restaurant.service.ts`, `dish
 - **Lifecycle & Simulator (`order-simulator.service.ts`):**
   - `PLACED -> ACCEPTED (15s) -> PREPARING (20s) -> OUT_FOR_DELIVERY (45s) -> DELIVERED (60s)` plus terminal `CANCELLED`.
   - Driven by persistent `Order.statusChangedAt` timestamps + PostgreSQL `FOR UPDATE` locking + `@@unique([orderId, newStatus])` on `OrderStatusHistory`.
-- **Cron & SSE:**
-  - `GET`/`POST /api/internal/order-simulator` verified via `CRON_SECRET` (`crypto.timingSafeEqual`).
-  - `GET /api/orders/[id]/events` streams authenticated ownership-checked SSE events (`status`, `history`, `15s` heartbeats, `50s` serverless close window, `Last-Event-ID` resume) backed by `/orders` and `/orders/[id]` polling fallbacks.
+- **Cron & Tracking Compatibility:**
+  - `GET`/`POST /api/internal/order-simulator` verified via `CRON_SECRET` (`crypto.timingSafeEqual`) with daily Vercel Cron schedule `"0 0 * * *"` in `vercel.json` (Vercel Hobby-plan compatible).
+  - Order reads (`track_order` MCP tool, `GET /api/orders`, `GET /api/orders/[id]`, and `GET /api/orders/[id]/events` SSE) invoke `syncOrderLifecycleByTimestamps()` on-demand so elapsed transitions progress accurately (`PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED`) even if the daily cron has not executed yet.
 
 ## Genie AI Web Agent (`/genie`)
 
@@ -212,7 +212,7 @@ The evaluation framework (`src/eval/*`, `scripts/run-eval.ts`) tests real end-to
 - **Groq Free-Tier Rate Limits:** Free-tier accounts enforce per-model caps (`100 RPD`, `200,000 TPD`, `8,000 TPM` on `openai/gpt-oss-20b`/`120b`; `7,000 ITPM` on `qwen/qwen3.8-27b`), so running 26+ multi-turn scenarios back-to-back can exhaust daily quota cleanly surfaced as HTTP `429`. Once `openai/gpt-oss-20b` daily quota resets (~24h), `npm run eval:run` runs against the configured default model.
 - **Vercel Deployment Notes:**
   - Set `APP_URL` and `MCP_SERVER_URL` to your production `https://<domain>` / `https://<domain>/mcp` URLs in Vercel Environment Variables so `/api/genie/chat` reaches `/mcp` in production.
-  - [vercel.json](./vercel.json) configures `GET /api/internal/order-simulator` on `"* * * * *"`. Every-minute cron schedules require **Vercel Pro**; on **Vercel Hobby**, Vercel limits cron jobs to daily execution (`0 0 * * *`), so use a daily schedule (or remove the cron trigger + invoke via external scheduler / manual simulator) when deploying to Hobby.
+  - [vercel.json](./vercel.json) configures `GET /api/internal/order-simulator` on `"0 0 * * *"` (once per day) for full **Vercel Hobby** plan compatibility. Live order tracking (`track_order`, `/api/orders/[id]`, `/orders`, and SSE) independently advances eligible status transitions using persisted `statusChangedAt` timestamps even when the daily cron has not run.
   - SSE order tracking closes streams safely at `50s` within serverless function duration limits; UI clients automatically reconnect via `Last-Event-ID` or fall back to polling.
 
 ## Dataset Description

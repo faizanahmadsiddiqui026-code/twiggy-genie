@@ -2,9 +2,16 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { config as loadEnv } from "dotenv";
 import { NextRequest } from "next/server";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { POST as cartAddPost } from "../src/app/api/cart/items/route";
 import { POST as evalTokenPost } from "../src/app/api/eval/token/route";
 import { POST as cronPost } from "../src/app/api/internal/order-simulator/route";
+import {
+  DELETE as mcpDelete,
+  GET as mcpGet,
+  POST as mcpPost,
+} from "../src/app/mcp/route";
 import { GET as orderEventsGet } from "../src/app/api/orders/[id]/events/route";
 import { GET as orderByIdGet } from "../src/app/api/orders/[id]/route";
 import { POST as orderCancelPost } from "../src/app/api/orders/[id]/cancel/route";
@@ -494,5 +501,107 @@ describe("Phase 7 Order Status Simulator & Live Tracking", () => {
     const resumedText = await resumeRes.text();
     const historyMatches = resumedText.match(/event: history/g) ?? [];
     assert.equal(historyMatches.length, historyRows.length - 3);
+  });
+
+  it("calculates and syncs lifecycle transitions via timestamps on track_order and GET /api/orders/[id] even when daily cron has not run", async () => {
+    const { token, orderId } = await createPlacedOrder();
+
+    // Age order by 45s from PLACED (15s -> ACCEPTED, +20s -> PREPARING = 35s elapsed; 45s not yet OUT_FOR_DELIVERY)
+    const aged45s = new Date(Date.now() - 45_000);
+    await prisma.order.update({
+      where: { id: orderId },
+      data: {
+        createdAt: aged45s,
+        statusChangedAt: aged45s,
+      },
+    });
+    await prisma.orderStatusHistory.updateMany({
+      where: { orderId, newStatus: "PLACED" },
+      data: { createdAt: aged45s },
+    });
+
+    // Concurrent GET requests should advance cleanly to PREPARING without duplicate history
+    const [resA, resB] = await Promise.all([
+      orderByIdGet(
+        makeRequest(`http://localhost:3000/api/orders/${orderId}`, "GET", undefined, {
+          authorization: `Bearer ${token}`,
+        }),
+        { params: Promise.resolve({ id: orderId }) },
+      ),
+      orderByIdGet(
+        makeRequest(`http://localhost:3000/api/orders/${orderId}`, "GET", undefined, {
+          authorization: `Bearer ${token}`,
+        }),
+        { params: Promise.resolve({ id: orderId }) },
+      ),
+    ]);
+    assert.equal(resA.status, 200);
+    assert.equal(resB.status, 200);
+
+    const bodyA = (await resA.json()) as {
+      order: {
+        status: string;
+        statusHistory: { previousStatus: string | null; newStatus: string }[];
+      };
+    };
+    assert.equal(bodyA.order.status, "PREPARING");
+    assert.deepEqual(
+      bodyA.order.statusHistory.map((h) => [h.previousStatus, h.newStatus]),
+      [
+        [null, "PLACED"],
+        ["PLACED", "ACCEPTED"],
+        ["ACCEPTED", "PREPARING"],
+      ],
+    );
+
+    // Fresh order aged 200s directly to DELIVERED -> invoke MCP track_order with zero cron runs
+    const freshOrder = await createPlacedOrder();
+    const aged200s = new Date(Date.now() - 200_000);
+    await prisma.order.update({
+      where: { id: freshOrder.orderId },
+      data: { createdAt: aged200s, statusChangedAt: aged200s },
+    });
+    await prisma.orderStatusHistory.updateMany({
+      where: { orderId: freshOrder.orderId, newStatus: "PLACED" },
+      data: { createdAt: aged200s },
+    });
+
+    const client = new Client({ name: "sim-hobby-test", version: "1.0.0" });
+    const transport = new StreamableHTTPClientTransport(
+      new URL("http://localhost:3000/mcp"),
+      {
+        requestInit: { headers: { authorization: `Bearer ${freshOrder.token}` } },
+        fetch: async (input, init) => {
+          const url = typeof input === "string" ? input : input.toString();
+          const { signal, ...rest } = init ?? {};
+          const req = new NextRequest(url, signal ? { ...rest, signal } : rest);
+          const method = req.method.toUpperCase();
+          if (method === "POST") return mcpPost(req);
+          if (method === "GET") return mcpGet(req);
+          if (method === "DELETE") return mcpDelete(req);
+          return new Response("Method Not Allowed", { status: 405 });
+        },
+      },
+    );
+
+    await client.connect(transport);
+    try {
+      const tracked = await client.callTool({
+        name: "track_order",
+        arguments: { orderId: freshOrder.orderId },
+      });
+      assert.equal(tracked.isError ?? false, false);
+      const structured = tracked.structuredContent as {
+        currentStatus: string;
+        statusHistory: { newStatus: string }[];
+      };
+      assert.equal(structured.currentStatus, "DELIVERED");
+      assert.deepEqual(
+        structured.statusHistory.map((h) => h.newStatus),
+        ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"],
+      );
+    } finally {
+      await Promise.allSettled([transport.close(), client.close()]);
+    }
   });
 });

@@ -1,4 +1,4 @@
-import type { OrderStatus } from "@/generated/prisma/client";
+import type { OrderStatus, Prisma } from "@/generated/prisma/client";
 import { getServerEnv } from "@/lib/env";
 import {
   isTerminalOrderStatus,
@@ -52,6 +52,149 @@ export function getStatusTransitionDelay(status: OrderStatus): number | null {
   }
 }
 
+export function isOrderReadyForNextTransition(
+  status: OrderStatus,
+  statusChangedAt: Date,
+  now = new Date(),
+): boolean {
+  if (isTerminalOrderStatus(status)) {
+    return false;
+  }
+  const delayMs = getStatusTransitionDelay(status);
+  if (delayMs === null) {
+    return false;
+  }
+  return now.getTime() - statusChangedAt.getTime() >= delayMs;
+}
+
+async function ensureInitialPlacedHistory(
+  tx: Prisma.TransactionClient,
+  order: {
+    id: string;
+    status: OrderStatus;
+    createdAt: Date;
+    statusHistory: Array<{ id: string }>;
+  },
+): Promise<void> {
+  if (order.statusHistory.length === 0 && order.status === "PLACED") {
+    await tx.orderStatusHistory.createMany({
+      data: [
+        {
+          orderId: order.id,
+          previousStatus: null,
+          newStatus: "PLACED",
+          note: ORDER_STATUS_MESSAGES.PLACED,
+          createdAt: order.createdAt,
+        },
+      ],
+      skipDuplicates: true,
+    });
+  }
+}
+
+/**
+ * Advances an order across all lifecycle stages whose configured timestamp
+ * delays have elapsed by `now`, allowing order tracking (`track_order`,
+ * `/api/orders/[id]`, and SSE) to stay up to date even when the cron runs daily.
+ */
+export async function syncOrderLifecycleByTimestamps(
+  orderId: string,
+  options?: { now?: Date },
+): Promise<boolean> {
+  const now = options?.now ?? new Date();
+
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`
+        SELECT id
+        FROM "Order"
+        WHERE id = ${orderId}
+        FOR UPDATE
+      `;
+
+      const order = await tx.order.findUnique({
+        where: { id: orderId },
+        include: {
+          statusHistory: {
+            orderBy: { createdAt: "asc" },
+          },
+        },
+      });
+
+      if (!order || isTerminalOrderStatus(order.status)) {
+        return false;
+      }
+
+      await ensureInitialPlacedHistory(tx, order);
+
+      let currentStatus = order.status;
+      let cursorMs = order.statusChangedAt.getTime();
+      const transitions: Array<{
+        orderId: string;
+        previousStatus: OrderStatus;
+        newStatus: OrderStatus;
+        note: string;
+        createdAt: Date;
+      }> = [];
+
+      while (!isTerminalOrderStatus(currentStatus)) {
+        const delayMs = getStatusTransitionDelay(currentStatus);
+        const nextStatus = getNextOrderStatus(currentStatus);
+        if (
+          delayMs === null ||
+          !nextStatus ||
+          !isValidOrderStatusTransition(currentStatus, nextStatus)
+        ) {
+          break;
+        }
+
+        const transitionAtMs = cursorMs + delayMs;
+        if (now.getTime() < transitionAtMs) {
+          break;
+        }
+
+        transitions.push({
+          orderId: order.id,
+          previousStatus: currentStatus,
+          newStatus: nextStatus,
+          note: ORDER_STATUS_MESSAGES[nextStatus],
+          createdAt: new Date(transitionAtMs),
+        });
+
+        currentStatus = nextStatus;
+        cursorMs = transitionAtMs;
+      }
+
+      if (transitions.length === 0) {
+        return false;
+      }
+
+      const updated = await tx.order.updateMany({
+        where: {
+          id: order.id,
+          status: order.status,
+        },
+        data: {
+          status: currentStatus,
+          statusChangedAt: new Date(cursorMs),
+        },
+      });
+
+      if (updated.count !== 1) {
+        return false;
+      }
+
+      await tx.orderStatusHistory.createMany({
+        data: transitions,
+        skipDuplicates: true,
+      });
+
+      return true;
+    },
+    { maxWait: 10000, timeout: 30000 },
+  );
+}
+
 export type SingleOrderSimulationOutcome =
   | {
       status: "advanced";
@@ -101,20 +244,7 @@ export async function processSingleOrder(
       }
 
       // Backfill initial PLACED entry safely if missing
-      if (order.statusHistory.length === 0 && order.status === "PLACED") {
-        await tx.orderStatusHistory.createMany({
-          data: [
-            {
-              orderId: order.id,
-              previousStatus: null,
-              newStatus: "PLACED",
-              note: ORDER_STATUS_MESSAGES.PLACED,
-              createdAt: order.createdAt,
-            },
-          ],
-          skipDuplicates: true,
-        });
-      }
+      await ensureInitialPlacedHistory(tx, order);
 
       const nextStatus = getNextOrderStatus(order.status);
       if (!nextStatus || !isValidOrderStatusTransition(order.status, nextStatus)) {

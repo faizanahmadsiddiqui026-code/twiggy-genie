@@ -258,9 +258,9 @@ Key security invariants:
 - **Finite State Lifecycle (`src/lib/order-status.ts`):**
   - Progression: `PLACED` -> `ACCEPTED` -> `PREPARING` -> `OUT_FOR_DELIVERY` -> `DELIVERED`.
   - Terminal cancellation: `CANCELLED` (reachable only from `PLACED` or `ACCEPTED`). Backward or skipped transitions are blocked (`isValidOrderStatusTransition`).
-- **Timestamp-Driven Simulator (`src/services/order-simulator.service.ts`):**
+- **Timestamp-Driven Simulator & On-Read Lifecycle Sync (`src/services/order-simulator.service.ts`):**
   - Computes eligibility from persistent `Order.statusChangedAt` delays (`15s` -> `20s` -> `45s` -> `60s`, configurable via `SIMULATOR_DELAY_*_SEC`).
-  - Uses `FOR UPDATE SKIP LOCKED` / row locking inside transactions so concurrent cron triggers cannot double-advance an order or insert duplicate `OrderStatusHistory` rows (`@@unique([orderId, newStatus])`).
+  - `processOrderSimulation` / `processSingleOrder` (used by `/api/internal/order-simulator` cron & dev triggers) and `syncOrderLifecycleByTimestamps` (used automatically on read by `getUserOrderById` / `listUserOrders` / MCP `track_order` / SSE) use PostgreSQL `FOR UPDATE` row locking inside transactions so transitions progress cleanly without duplicate `OrderStatusHistory` rows (`@@unique([orderId, newStatus])`), even when Vercel Hobby's daily cron has not run.
 - **SSE Stream (`src/app/api/orders/[id]/events/route.ts`):**
   - Enforces authentication + ownership (`404` if unauthorized), emits `status`, `history`, and `15s` `heartbeat` events, supports `Last-Event-ID` deduplication, closes cleanly at terminal state or `50s` (`SSE_MAX_STREAM_DURATION_MS`) to stay safely within serverless execution budgets, while the UI (`OrderLiveTracker`, `GenieOrderTrackerCard`) reconnects with backoff and falls back to `GET /api/orders/[id]`.
 
@@ -296,7 +296,7 @@ Located in `src/eval/types.ts`, `src/eval/scenarios.ts`, `src/eval/runner.ts`, `
   - `APP_URL` and `MCP_SERVER_URL` (must be set to `https://<your-domain>` and `https://<your-domain>/mcp` in production so `/api/genie/chat`'s server-side MCP bridge resolves the live endpoint instead of `http://localhost:3000`)
   - `CRON_SECRET` (bearer secret verified by `vercel.json` Cron calls to `/api/internal/order-simulator`)
 - **`vercel.json` Cron Compatibility:**
-  - Configured with `"path": "/api/internal/order-simulator"` and `"schedule": "* * * * *"`.
+  - Configured with `"path": "/api/internal/order-simulator"` and `"schedule": "0 0 * * *"` (once per day), making deployments fully compatible with **Vercel's free Hobby plan** as well as Pro/Enterprise.
   - Compatible directly with `src/app/api/internal/order-simulator/route.ts` (`GET` handler + `CRON_SECRET`).
-  - **Vercel Plan Note:** Every-minute schedules (`* * * * *`) require **Vercel Pro** or higher. If deploying to a **Vercel Hobby** plan, Hobby restricts Vercel Cron jobs to once daily (`0 0 * * *`); for per-minute demo progression on Hobby, adjust `vercel.json` to a daily schedule (or empty `"crons": []`) and trigger `/api/internal/order-simulator` via an external scheduler passing `Authorization: Bearer <CRON_SECRET>`, or use the UI/manual simulation paths locally.
+  - Because `getUserOrderById` and `listUserOrders` lazily synchronize elapsed timestamp transitions via `syncOrderLifecycleByTimestamps()`, `track_order` (MCP), `GET /api/orders/[id]`, `GET /api/orders`, and SSE order tracking always return the true current order status without depending on a high-frequency cron job.
 - **Database Migration & Seed on Production:** Run `npx prisma migrate deploy`, `npm run db:seed`, and `npm run db:verify` against the target Neon database prior to serving live traffic.

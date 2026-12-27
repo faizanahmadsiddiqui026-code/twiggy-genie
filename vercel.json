@@ -2,7 +2,7 @@
   "crons": [
     {
       "path": "/api/internal/order-simulator",
-      "schedule": "* * * * *"
+      "schedule": "0 0 * * *"
     }
   ]
 }
